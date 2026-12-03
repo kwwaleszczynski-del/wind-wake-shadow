@@ -1,8 +1,16 @@
 import numpy as np
 import pytest
 
-from wind_wake_shadow.turbine import (CUT_OUT, MM92_POWER_KW, RATED_KW, ct_curve, farm_turbines, generic_power_kw,
-                                      power_kw, ws_from_power)
+from wind_wake_shadow.turbine import (
+    CUT_OUT,
+    MM92_POWER_KW,
+    RATED_KW,
+    ct_curve,
+    farm_turbines,
+    generic_power_kw,
+    power_kw,
+    ws_from_power,
+)
 
 
 def test_catalogue_power_curve():

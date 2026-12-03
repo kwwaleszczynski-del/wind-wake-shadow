@@ -98,3 +98,35 @@ def test_operating_statistics(unit):
     assert share.loc[6, 1] == pytest.approx(1.0)
     assert 0.3 < share.loc[6, 2] < 0.7                 # stopped all morning, running all afternoon
     assert hist[0, 5, 90] == pytest.approx(1.0) and hist[1, 5, 180] == pytest.approx(1.0)
+
+
+def test_strip_coverage_and_lai_reach():
+    assert sh.strip_coverage(0.0) == 0.0
+    assert sh.strip_coverage(1.0) == pytest.approx(1.0)
+    reach = sh.lai_reach_m(2.2)
+    # at the reach, a 2.2 m blade through the sun's centre covers exactly 20 % of the disc
+    half_width = 2.2 / reach / 2 / np.tan(np.deg2rad(sh.SUN_RADIUS_DEG))
+    assert sh.strip_coverage(half_width) == pytest.approx(sh.LAI_COVERAGE)
+    assert sh.lai_reach_m(4.4) == pytest.approx(2 * reach)          # proportional to the blade depth
+    assert 670 < reach / 2.2 < 690                                  # the usual rule of thumb, ~681 x depth
+
+
+def test_reach_in_metres_equals_rotor_diameters():
+    by_d = sh.worst_case(point(600.0, 500.0), TWO, LAT, max_distance_d=10.0)
+    by_m = sh.worst_case(point(600.0, 500.0), TWO, LAT, max_distance_m=920.0)
+    assert by_m["hours"] == pytest.approx(by_d["hours"])
+    assert by_m["monthly_minutes"] == pytest.approx(by_d["monthly_minutes"])
+
+
+def test_compared_reaches_match_separate_runs():
+    grid = sh.Grid(np.array([-700.0, 0.0, 650.0]), np.array([-300.0, 400.0, 800.0]))
+    wc = sh.worst_case(grid, TWO, LAT, max_distance_m=1000.0, compare_m=[400.0, 700.0])
+    assert "compare" not in sh.worst_case(grid, TWO, LAT)
+    for reach in (400.0, 700.0):
+        alone = sh.worst_case(grid, TWO, LAT, max_distance_m=reach)
+        cut = sh.cut_to_reach(wc, reach)
+        assert cut["hours"] == pytest.approx(alone["hours"])
+        assert cut["max_minutes_day"] == pytest.approx(alone["max_minutes_day"])
+        assert cut["monthly_minutes"] == pytest.approx(alone["monthly_minutes"], abs=1e-3)
+    assert (wc["compare"][400.0]["hours"] <= wc["compare"][700.0]["hours"] + 1e-9).all()
+    assert (wc["compare"][700.0]["hours"] <= wc["hours"] + 1e-9).all()

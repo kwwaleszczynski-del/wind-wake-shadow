@@ -45,7 +45,8 @@ def cmd_run(args):
     farm = pipeline.load_farm(args.data_dir)
     scada = kelmarsh.load_scada(sorted(args.years), args.data_dir)
     labels = wake.MODELS
-    summary = {"years": sorted(args.years), "turbines": len(farm.x), "lat": round(farm.lat, 4), "lon": round(farm.lon, 4)}
+    summary = {"years": sorted(args.years), "turbines": len(farm.x), "lat": round(farm.lat, 4),
+               "lon": round(farm.lon, 4)}
 
     climate, ti = pipeline.wind_climate_from_scada(scada, farm)
     _write(climate, res_dir / "wind_climate.csv", float_format="%.4f")
@@ -56,7 +57,8 @@ def cmd_run(args):
     aep = pd.concat(w["aep"], names=["model"])
     _write(aep, res_dir / "aep_by_turbine.csv", float_format="%.4f")
     _write(pd.concat(w["sectors"], names=["model"]), res_dir / "wake_loss_by_sector.csv", float_format="%.4f")
-    summary["aep"] = {m: {"gross_gwh": round(a.loc["farm", "gross_gwh"], 3), "net_gwh": round(a.loc["farm", "net_gwh"], 3),
+    summary["aep"] = {m: {"gross_gwh": round(a.loc["farm", "gross_gwh"], 3),
+                          "net_gwh": round(a.loc["farm", "net_gwh"], 3),
                           "wake_loss_pct": round(a.loc["farm", "wake_loss_pct"], 2)} for m, a in w["aep"].items()}
     plots.flow_maps(w["maps"]["gaussian"], w["xs"], w["ys"], pipeline.MAP_DIRECTIONS, farm, img / "flow_maps.png",
                     ws=pipeline.FLOW_WS)
@@ -81,6 +83,11 @@ def cmd_run(args):
     _write(v["efficiency"].rename_axis("wd_bin"), res_dir / "farm_efficiency_by_direction.csv", float_format="%.4f")
     _write(pd.Series(v["site_factors"], index=pd.Index(farm.static.index, name="turbine"), name="site_factor"),
            res_dir / "site_factors.csv", float_format="%.4f")
+    boot = pipeline.bootstrap_summary(v["bootstrap"])
+    _write(boot, res_dir / "validation_bootstrap.csv", float_format="%.4f")
+    _write(v["hub_level"], res_dir / "hub_level_check.csv", index=False, float_format="%.4f")
+    ti_table = pipeline.ti_sensitivity(farm, climate, v, sorted({*pipeline.TI_SENSITIVITY, round(ti, 4)}))
+    _write(ti_table, res_dir / "ti_sensitivity.csv", index=False, float_format="%.4f")
     s0 = v["summary"][v["summary"]["sigma_deg"].eq(0.0)].set_index("model")
     summary["validation"] = {
         "records": v["n_records"], "days": v["n_days"], "period": v["period"],
@@ -88,11 +95,15 @@ def cmd_run(args):
         "model_wake_loss_pct": s0["wake_loss_pct"].round(2).to_dict(),
         "rmse_waked": s0["rmse_waked"].round(4).to_dict(),
         "best_direction_shift_deg": int(v["shift"].idxmin()),
+        "bootstrap_replicates": len(v["bootstrap"]),
+        "bootstrap_p05_p95": {k: [round(r["p05"], 4), round(r["p95"], 4)] for k, r in boot.iterrows()},
+        "lowest_rmse_share": boot["lowest_rmse_share"].dropna().round(3).to_dict(),
     }
     plots.validation_panels(v["measured"], v["curves"], labels, farm, img / "validation_turbines.png")
-    cases = [(1, 143.0, "T2 behind T1, 2.9 D"), (4, 304.0, "T5 behind T3, 3.3 D"),
-             (5, 301.0, "T6 behind T5 and T3 (row)"), (2, 248.0, "T3 behind T2, 4.2 D")]
-    plots.pair_profiles(v["measured"], v["curves"], labels, farm, cases, img / "pair_profiles.png")
+    cases = [(4, 304.0, "T5 behind T3, 3.3 D (from NW)"), (5, 301.0, "T6 behind T5, 3.8 D, and T3 (from NW)"),
+             (1, 143.0, "T2 behind T1, 2.9 D"), (4, 121.0, "T5 behind T6, 3.8 D (from SE)"),
+             (2, 124.0, "T3 behind T5, 3.3 D, and T6 (from SE)"), (2, 248.0, "T3 behind T2, 4.2 D")]
+    plots.pair_profiles(v["measured"], v["curves"], labels, farm, cases, img / "pair_profiles.png", ncols=3)
     plots.farm_efficiency(v["efficiency"], labels, img / "farm_efficiency.png")
 
     # shadow flicker
@@ -106,9 +117,12 @@ def cmd_run(args):
         share = shade["operating_share"].rename(columns=lambda t: f"T{t}")
         _write(share, res_dir / "rotor_turning_share_daylight.csv", float_format="%.4f")
         summary["shadow"] = {k: round(val, 3) for k, val in pipeline.shadow_summary(shade, farm).items()}
-        cal = shadow.calendar(*CALENDAR_POINT, farm.shadow_turbines(), farm.lat, farm.lon, pipeline.SHADOW_YEAR)
+        _write(shade["sensitivity"], res_dir / "shadow_reach_sensitivity.csv", float_format="%.3f")
+        cal = shadow.calendar(*CALENDAR_POINT, farm.shadow_turbines(), farm.lat, farm.lon, pipeline.SHADOW_YEAR,
+                              max_distance_m=shade["reach_m"])
         _write(cal, res_dir / "shadow_calendar_point.csv", index=False)
-        summary["shadow"]["calendar_point_hours"] = round(float((cal["end"] - cal["start"]).dt.total_seconds().sum() / 3600), 2)
+        cal_hours = (cal["end"] - cal["start"]).dt.total_seconds().sum() / 3600
+        summary["shadow"]["calendar_point_hours"] = round(float(cal_hours), 2)
         plots.shadow_maps(shade["grid"], shade["worst"]["hours"], shade["expected"], farm, img / "shadow_maps.png")
         plots.shadow_calendar(cal, CALENDAR_POINT, farm, img / "shadow_calendar.png")
         cache = res_dir / "cache"
@@ -131,7 +145,9 @@ def _calendar_text(cal: pd.DataFrame, farm, hours: float, tz: str = "Europe/Lond
     start, end = cal["start"].dt.tz_convert(tz), cal["end"].dt.tz_convert(tz)
     earliest = (start - start.dt.normalize()).min()   # time of day, not timestamp
     latest = (end - end.dt.normalize()).max()
-    hhmm = lambda td: f"{int(td.total_seconds() // 3600):02d}:{int(td.total_seconds() % 3600 // 60):02d}"  # noqa: E731
+    def hhmm(td):
+        return f"{int(td.total_seconds() // 3600):02d}:{int(td.total_seconds() % 3600 // 60):02d}"
+
     names = ", ".join(farm.labels[t] for t in sorted(cal["turbine"].unique()))
     x, y = CALENDAR_POINT
     return (f"When the worst-case flicker happens at one grid point {abs(x):.0f} m {'east' if x > 0 else 'west'} "
@@ -148,17 +164,25 @@ def _page(farm, w, v, shade, cal, summary, labels) -> str:
         (f"{va['measured_wake_loss_pct']:.1f} % vs {va['model_wake_loss_pct']['gaussian']:.1f} %",
          "wake loss in the SCADA sample: measured vs Gaussian model"),
         (f"{sh['worst_case_max_h']:.0f} h", "worst-case flicker at the most exposed grid point (per year)"),
-        (f"{sh['area_worst_gt_30h_km2']:.1f} km²", "area above 30 h/year in the worst case"),
+        (f"{sh['area_worst_gt_30h_km2']:.1f} km²",
+         f"area above 30 h/year in the worst case (LAI 20 % reach, {sh['reach_m'] / 1000:.1f} km)"),
     ]
     aep = pd.concat({labels[m]: a.loc["farm"] for m, a in w["aep"].items()}, axis=1).T
     aep.index.name = "model"
     aep.columns = ["gross AEP (GWh)", "net AEP (GWh)", "wake loss (%)"]
     s0 = v["summary"][v["summary"]["sigma_deg"].eq(0.0)].set_index("model")
+    ci = va["bootstrap_p05_p95"]
+
+    def interval(key):
+        return "{:.1f}-{:.1f}".format(*ci[key]) if key.endswith("_pct") else "{:.4f}-{:.4f}".format(*ci[key])
+
     vt = pd.DataFrame({
         "wake loss in sample (%)": s0["wake_loss_pct"].rename(index=labels),
+        "5-95 % (days resampled)": pd.Series({labels[m]: interval(f"{m}_loss_pct") for m in labels}),
         "RMSE in waked bins": s0["rmse_waked"].rename(index=labels),
+        "RMSE 5-95 %": pd.Series({labels[m]: interval(f"{m}_rmse") for m in labels}),
     })
-    vt.loc["SCADA (measured)"] = [va["measured_wake_loss_pct"], np.nan]
+    vt.loc["SCADA (measured)"] = [va["measured_wake_loss_pct"], interval("measured_loss_pct"), np.nan, ""]
     vt.index.name = "source"
     sections = {
         "flow": "Hub-height wind speed relative to the free stream at 8 m/s, from the Niayifar &amp; Porte-Agel "
@@ -176,10 +200,12 @@ def _page(farm, w, v, shade, cal, summary, labels) -> str:
         "efficiency": "Farm efficiency (total power over six times the free-stream turbine power) per direction "
                       "bin, for the same records.",
         "shadow": f"Hours of shadow flicker per year on a {pipeline.SHADOW_STEP_M:g} m grid, shown at "
-                  f"{2 * pipeline.SHADOW_STEP_M:g} m. The worst case assumes permanent sunshine and rotors "
-                  "that always turn and face the sun; the expected case scales it by the monthly sunshine "
-                  "fraction (Met Office, Oxford, 1991-2020), the share of daylight time each rotor turned and its "
-                  "measured orientation (SCADA). No buildings, terrain or screening are included.",
+                  f"{2 * pipeline.SHADOW_STEP_M:g} m, out to the LAI reach: {sh['reach_m']:,.0f} m, where a blade "
+                  f"of {sh['blade_depth_m']:g} m mean depth (assumed, no public MM92 blade data) still covers 20 % "
+                  "of the solar disc. The worst case assumes permanent sunshine and rotors that always turn and "
+                  "face the sun; the expected case scales it by the monthly sunshine fraction (Met Office, "
+                  "Oxford, 1991-2020), the share of daylight time each rotor turned and its measured orientation "
+                  "(SCADA). No buildings, terrain or screening are included.",
         "calendar": _calendar_text(cal, farm, sh["calendar_point_hours"]),
         "method": ("<ul>"
                    "<li>Wake models: PyWake 2.6 (DTU). Jensen top-hat (k = 0.075), Niayifar &amp; Porte-Agel "
@@ -189,7 +215,8 @@ def _page(farm, w, v, shade, cal, summary, labels) -> str:
                    "<li>Measured wake losses come from records where every turbine runs in partial load, so "
                    "they describe that sample, not the annual loss.</li>"
                    "<li>Shadow flicker: analytic sun-path model checked against 1-minute time stepping; "
-                   "flat terrain, receptors 2 m above ground, sun at least 3 deg up, 10 rotor diameters limit. "
+                   "flat terrain, receptors 2 m above ground, sun at least 3 deg up, LAI 20 % reach "
+                   f"({sh['reach_m']:,.0f} m; 10 rotor diameters would stop at 920 m). "
                    "The expected case treats sunshine, operation and wind direction as independent.</li>"
                    "</ul>"),
         "footer": ("Data: Kelmarsh wind farm data, Cubico Sustainable Investments (Plumley, Takeuchi), "
@@ -200,13 +227,15 @@ def _page(farm, w, v, shade, cal, summary, labels) -> str:
     }
     ctx = {
         "tiles": tiles, "sections": sections,
-        "flow_div": web._div(web.flow_figure(w["animation"], w["anim_wd"], w["xs"], w["ys"], farm, pipeline.FLOW_WS), "flow"),
+        "flow_div": web._div(web.flow_figure(w["animation"], w["anim_wd"], w["xs"], w["ys"], farm,
+                                             pipeline.FLOW_WS), "flow"),
         "rose_div": web._div(web.rose_figure(w["sectors"], labels), "rose"),
         "aep_table": web.table_html(aep, {c: "{:.2f}" for c in aep.columns}),
         "validation_div": web._div(web.validation_figure(v["measured"], v["curves"], labels, farm), "validation"),
         "validation_table": web.table_html(vt, {"wake loss in sample (%)": "{:.1f}", "RMSE in waked bins": "{:.3f}"}),
         "efficiency_div": web._div(web.efficiency_figure(v["efficiency"], labels), "efficiency"),
-        "shadow_div": web._div(web.shadow_figure(shade["grid"], shade["worst"]["hours"], shade["expected"], farm), "shadow"),
+        "shadow_div": web._div(web.shadow_figure(shade["grid"], shade["worst"]["hours"], shade["expected"],
+                                                 farm), "shadow"),
         "calendar_div": web._div(web.calendar_figure(cal, farm), "calendar"),
     }
     return web.build_page(ctx)

@@ -3,7 +3,8 @@
 Geometry: flat terrain, receptor points 2 m above ground, each rotor a disc of radius R at hub height.
 Worst case (astronomical maximum): the sun always shines, rotors always turn and always face the sun. A point is
 in flicker while the centre of the sun is behind a rotor disc, the sun is at least 3 deg above the horizon and
-the point lies within 10 rotor diameters of the turbine (the distance used in UK shadow flicker guidance).
+the point lies within a reach of the turbine: 10 rotor diameters by default (UK guidance), or the LAI reach,
+where a blade of the mean blade depth still covers 20 % of the solar disc (``lai_reach_m``).
 
 Method: during one day the sun moves on a circle of (nearly) constant declination at 15 deg of hour angle per
 hour. Seen from a receptor, a rotor facing the sun covers a cap of angular radius atan(R / d) around the hub
@@ -21,7 +22,7 @@ the line receptor-turbine (a rotor seen edge-on casts a thin shadow), the last t
 
 Usage:
     grid = Grid.around(x, y, half_width_m=1600.0, step_m=10.0)
-    wc = worst_case(grid, turbines, lat=52.4, lon=-0.94, year=2021)
+    wc = worst_case(grid, turbines, lat=52.4, year=2021, max_distance_m=lai_reach_m(2.2))
     wc["hours"], wc["max_minutes_day"]                          # (ny, nx) maps
     hours = expected_hours(wc, grid, turbines, sunshine, operating, orientation)
 """
@@ -31,9 +32,12 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 
 MIN_ELEVATION_DEG = 3.0
 MAX_DISTANCE_D = 10.0
+SUN_RADIUS_DEG = 0.2666   # mean apparent radius of the solar disc
+LAI_COVERAGE = 0.2        # LAI: flicker counts while a blade covers at least 20 % of the solar disc
 RECEPTOR_HEIGHT_M = 2.0
 MINUTES_PER_RADIAN = 1440.0 / (2 * np.pi)
 EMPTY = -10.0  # start = end = EMPTY marks "no shadow"; sorts before every real hour angle
@@ -45,7 +49,7 @@ class Grid:
     ys: np.ndarray
 
     @classmethod
-    def around(cls, x, y, half_width_m: float, step_m: float) -> "Grid":
+    def around(cls, x, y, half_width_m: float, step_m: float) -> Grid:
         """Square grid centred on the middle of the turbine positions."""
         cx, cy = (np.max(x) + np.min(x)) / 2, (np.max(y) + np.min(y)) / 2
         n = int(round(half_width_m / step_m))
@@ -95,7 +99,7 @@ def equation_of_time(doy, hour=12.0, days_in_year: int = 365):
 def hour_angle(times_utc: pd.DatetimeIndex, lon: float):
     """Solar hour angle [rad] (0 at solar noon, positive in the afternoon) for UTC timestamps."""
     t = pd.DatetimeIndex(times_utc)
-    doy, hour = t.dayofyear.to_numpy(), (t.hour + t.minute / 60 + t.second / 3600).to_numpy()
+    doy, hour = t.day_of_year.to_numpy(), (t.hour + t.minute / 60 + t.second / 3600).to_numpy()
     days = np.where(t.is_leap_year, 366, 365)
     solar_minutes = hour * 60 + 4 * lon + equation_of_time(doy, hour, days)
     return np.deg2rad(solar_minutes / 4 - 180.0)
@@ -105,7 +109,7 @@ def sun_elevation(times_utc: pd.DatetimeIndex, lat: float, lon: float):
     """Sun elevation [deg] without refraction."""
     t = pd.DatetimeIndex(times_utc)
     hour = (t.hour + t.minute / 60).to_numpy()
-    dec = declination(t.dayofyear.to_numpy(), hour, np.where(t.is_leap_year, 366, 365))
+    dec = declination(t.day_of_year.to_numpy(), hour, np.where(t.is_leap_year, 366, 365))
     phi = np.deg2rad(lat)
     s = np.sin(phi) * np.sin(dec) + np.cos(phi) * np.cos(dec) * np.cos(hour_angle(t, lon))
     return np.rad2deg(np.arcsin(np.clip(s, -1, 1)))
@@ -121,6 +125,24 @@ def limit_hour_angle(dec, lat: float, elevation_deg: float = MIN_ELEVATION_DEG):
 def daylight_hours(dec, lat: float):
     """Astronomical day length [h] (sun centre above -0.833 deg: refraction and the solar disc)."""
     return 2 * np.rad2deg(limit_hour_angle(dec, lat, -0.833)) / 15.0
+
+
+def strip_coverage(half_width):
+    """Share of a unit disc covered by a strip through its centre (half-width in disc radii)."""
+    a = np.clip(np.asarray(half_width, dtype=float), 0.0, 1.0)
+    return 2 / np.pi * (np.arcsin(a) + a * np.sqrt(1 - a ** 2))
+
+
+def lai_reach_m(mean_blade_depth_m: float, coverage: float = LAI_COVERAGE,
+                sun_radius_deg: float = SUN_RADIUS_DEG) -> float:
+    """Distance at which a blade of ``mean_blade_depth_m`` crossing the sun's centre covers ``coverage`` of it.
+
+    LAI shadow flicker guidance: the area to check ends where the sun is just 20 % covered by a blade, with the
+    blade taken as a rectangle of mean depth = (maximum depth + depth at 0.9 x rotor radius) / 2. For 20 % the
+    blade's apparent width is 0.315 solar radii, so the reach is about 681 x the mean blade depth.
+    """
+    a = brentq(lambda h: strip_coverage(h) - coverage, 0.0, 1.0)
+    return float(mean_blade_depth_m / (2 * a * np.tan(np.deg2rad(sun_radius_deg))))
 
 
 # --- geometry -------------------------------------------------------------------------------------------------
@@ -167,50 +189,79 @@ def union_length(start: np.ndarray, end: np.ndarray) -> np.ndarray:
     return np.clip(e - np.maximum(s, prev_end), 0.0, None).sum(axis=-1)
 
 
+def _reach(turbines: Turbines, max_distance_d: float, max_distance_m: float | None) -> np.ndarray:
+    """Horizontal reach per turbine [m]: a fixed distance, or a number of rotor diameters."""
+    if max_distance_m is not None:
+        return np.full(len(turbines), float(max_distance_m))
+    return max_distance_d * 2 * turbines.rotor_radius
+
+
 def worst_case(grid: Grid, turbines: Turbines, lat: float, year: int = 2021,
-               max_distance_d: float = MAX_DISTANCE_D) -> dict:
+               max_distance_d: float = MAX_DISTANCE_D, max_distance_m: float | None = None,
+               compare_m=()) -> dict:
     """Astronomical worst case on the grid for one calendar year.
 
     Returns ``hours`` (all turbines, overlaps counted once), ``max_minutes_day`` and ``days`` (days with any
     flicker) as (ny, nx) maps, ``monthly_minutes`` per turbine as (n_turbines, 12, ny, nx) and the hub geometry.
+    The reach is ``max_distance_m`` if given, else ``max_distance_d`` rotor diameters (horizontal distance).
+    Each extra reach in ``compare_m`` adds the same three maps under ``compare[reach]``, from the same sun
+    positions, plus ``monthly_minutes_all`` (no reach limit) and ``horizontal`` for ``cut_to_reach``.
     """
     px, py = grid.points()
     hub = hub_directions(px, py, turbines, lat)
-    max_distance = max_distance_d * 2 * turbines.rotor_radius[None, :]
+    reaches = [_reach(turbines, max_distance_d, max_distance_m)]
+    reaches += [np.full(len(turbines), float(r)) for r in compare_m]
+    within = [hub["horizontal"] <= r[None, :] for r in reaches]
     days = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
     n_days = len(days)
-    total = np.zeros(len(px))
-    max_day = np.zeros(len(px))
-    n_with = np.zeros(len(px), dtype=int)
-    monthly = np.zeros((len(turbines), 12, len(px)), dtype=np.float32)
-    for doy, month in zip(days.dayofyear, days.month):
+    total = np.zeros((len(reaches), len(px)))
+    max_day = np.zeros((len(reaches), len(px)))
+    n_with = np.zeros((len(reaches), len(px)), dtype=int)
+    monthly = np.zeros((len(turbines), 12, len(px)), dtype=np.float32)    # no reach limit
+    for doy, month in zip(days.day_of_year, days.month, strict=True):
         dec = float(declination(doy, 12.0, n_days))
-        start, end = shadow_intervals(hub, dec, float(limit_hour_angle(dec, lat)), max_distance)
-        per_turbine = (end - start) * MINUTES_PER_RADIAN
-        monthly[:, month - 1] += per_turbine.T.astype(np.float32)
-        day_minutes = union_length(start, end) * MINUTES_PER_RADIAN
-        total += day_minutes
-        max_day = np.maximum(max_day, day_minutes)
-        n_with += day_minutes > 0
+        start, end = shadow_intervals(hub, dec, float(limit_hour_angle(dec, lat)), np.inf)
+        monthly[:, month - 1] += ((end - start) * MINUTES_PER_RADIAN).T.astype(np.float32)
+        for k, inside in enumerate(within):
+            minutes = union_length(np.where(inside, start, EMPTY), np.where(inside, end, EMPTY)) * MINUTES_PER_RADIAN
+            total[k] += minutes
+            max_day[k] = np.maximum(max_day[k], minutes)
+            n_with[k] += minutes > 0
     shape = grid.shape
-    return {
-        "hours": (total / 60).reshape(shape),
-        "max_minutes_day": max_day.reshape(shape),
-        "days": n_with.reshape(shape),
-        "monthly_minutes": monthly.reshape((len(turbines), 12) + shape),
+
+    def maps(k):
+        return {"hours": (total[k] / 60).reshape(shape), "max_minutes_day": max_day[k].reshape(shape),
+                "days": n_with[k].reshape(shape)}
+
+    out = maps(0) | {
+        "monthly_minutes": (monthly * within[0].T[:, None, :]).reshape((len(turbines), 12) + shape),
         "azimuth": hub["azimuth"],
+        "reach_m": reaches[0],
     }
+    if len(compare_m):
+        out["compare"] = {float(r): maps(k) for k, r in enumerate(compare_m, start=1)}
+        out["monthly_minutes_all"] = monthly.reshape((len(turbines), 12) + shape)
+        out["horizontal"] = hub["horizontal"]
+    return out
+
+
+def cut_to_reach(wc: dict, reach_m: float) -> dict:
+    """The worst case for one of the ``compare_m`` reaches, in the form ``expected_hours`` takes."""
+    inside = (wc["horizontal"] <= reach_m).T                       # (n_turbines, n_points)
+    monthly = wc["monthly_minutes_all"]
+    cut = monthly.reshape(monthly.shape[0], 12, -1) * inside[:, None, :]
+    return wc["compare"][float(reach_m)] | {"monthly_minutes": cut.reshape(monthly.shape), "azimuth": wc["azimuth"]}
 
 
 def brute_force_minutes(px, py, turbines: Turbines, lat: float, lon: float, times_utc: pd.DatetimeIndex,
-                        max_distance_d: float = MAX_DISTANCE_D) -> np.ndarray:
+                        max_distance_d: float = MAX_DISTANCE_D, max_distance_m: float | None = None) -> np.ndarray:
     """Reference implementation: count time steps with the sun behind a sun-facing rotor (per point, turbine).
 
     Each timestamp counts as one step, so pass a 1-minute index to get minutes.
     """
     t = pd.DatetimeIndex(times_utc)
     hour = (t.hour + t.minute / 60).to_numpy()
-    dec = declination(t.dayofyear.to_numpy(), hour, np.where(t.is_leap_year, 366, 365))
+    dec = declination(t.day_of_year.to_numpy(), hour, np.where(t.is_leap_year, 366, 365))
     h = hour_angle(t, lon)
     phi = np.deg2rad(lat)
     elev = np.arcsin(np.sin(phi) * np.sin(dec) + np.cos(phi) * np.cos(dec) * np.cos(h))
@@ -220,19 +271,19 @@ def brute_force_minutes(px, py, turbines: Turbines, lat: float, lon: float, time
                  + np.cos(dec[up])[:, None, None] * np.cos(hub["dec"])[None]
                  * np.cos(h[up][:, None, None] - hub["h"][None]))
     inside = cos_theta >= np.cos(hub["rho"])[None]
-    inside &= (hub["horizontal"] <= max_distance_d * 2 * turbines.rotor_radius[None, :])[None]
+    inside &= (hub["horizontal"] <= _reach(turbines, max_distance_d, max_distance_m)[None, :])[None]
     return inside.sum(axis=0)
 
 
 def calendar(px: float, py: float, turbines: Turbines, lat: float, lon: float, year: int = 2021,
-             max_distance_d: float = MAX_DISTANCE_D) -> pd.DataFrame:
+             max_distance_d: float = MAX_DISTANCE_D, max_distance_m: float | None = None) -> pd.DataFrame:
     """Worst-case flicker periods at one point: date, turbine, start and end time (UTC) for every day."""
     hub = hub_directions(np.array([px]), np.array([py]), turbines, lat)
-    max_distance = max_distance_d * 2 * turbines.rotor_radius[None, :]
+    max_distance = _reach(turbines, max_distance_d, max_distance_m)[None, :]
     days = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D", tz="UTC")
     rows = []
     for day in days:
-        doy = day.dayofyear
+        doy = day.day_of_year
         dec = float(declination(doy, 12.0, len(days)))
         start, end = shadow_intervals(hub, dec, float(limit_hour_angle(dec, lat)), max_distance)
         # apparent solar time = UTC + 4 min/deg x longitude + equation of time; hour angle 0 at 12:00 solar time

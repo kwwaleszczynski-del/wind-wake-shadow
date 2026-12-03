@@ -104,3 +104,43 @@ def test_select_records_filters_and_is_resolution_independent(unit):
     assert pd.DatetimeIndex(rec["time"]).as_unit("ns").asi8.tolist() == \
         pd.date_range("2017-03-01", periods=3, freq="10min", tz="UTC").as_unit("ns").asi8.tolist()
     assert rec["free"].tolist() == [[True, False]] * 3
+
+
+def test_site_factor_weights_equal_repeated_records():
+    power, free, wd = synthetic(n=3000, seed=4)
+    power = power * np.random.default_rng(5).normal(1, 0.05, power.shape)
+    w = np.random.default_rng(6).integers(0, 3, len(power))
+    weighted = v.site_factors(power, free, weights=w)
+    repeated = v.site_factors(np.repeat(power, w, axis=0), np.repeat(free, w, axis=0))
+    assert weighted == pytest.approx(repeated, rel=1e-9)
+    assert v.site_factors(power, free, weights=np.full(len(power), 2.0)) == pytest.approx(v.site_factors(power, free))
+
+
+def test_day_bootstrap_paired_and_centred():
+    power, free, wd = synthetic(n=6000, seed=1)
+    power = power * np.random.default_rng(2).normal(1, 0.05, power.shape)
+    days = np.arange(len(wd)) // 50
+    waked = v.waked_bins(free, wd)
+    model = power.copy()
+    model[:, 2] *= np.where(~free[:, 2], 1.2, 1.0)                 # a model with a shallower wake
+    boot = v.day_bootstrap({"measured": power, "same": power, "shallow": model}, free, wd, days, waked, n_boot=40)
+    assert len(boot) == 40
+    assert (boot["same_rmse"] == 0).all()
+    assert (boot["same_loss_pct"] == boot["measured_loss_pct"]).all()
+    assert (boot["shallow_loss_pct"] < boot["measured_loss_pct"]).all()
+    full = 100 * (1 - v.farm_efficiency(v.normalise(power, free)))
+    assert boot["measured_loss_pct"].median() == pytest.approx(full, abs=0.3)
+    assert boot["measured_loss_pct"].std() > 0
+
+
+def test_pair_flank_is_level_beside_the_wake():
+    bins = np.arange(0.0, 360.0, 2.0)
+    ratio = np.where(np.abs(bins - 100.0) <= 10, 0.5, 1.1)          # turbine reads 1.1 outside its wake here
+    idx = pd.MultiIndex.from_product([[0], bins], names=["turbine", "bin"])
+    measured = pd.DataFrame({"ratio": ratio, "n": 100}, index=idx)
+    waked = pd.Series(np.abs(bins - 100.0) <= 10, index=idx)
+    out = v.pair_deficits(measured, {"m": measured}, [(1, 0, 3.0, 100.0)], waked=waked)
+    assert out.loc[0, "measured"] == pytest.approx(0.5)
+    assert out.loc[0, "measured_flank"] == pytest.approx(1.1)
+    assert out.loc[0, "m_flank"] == pytest.approx(1.1)
+    assert "measured_flank" not in v.pair_deficits(measured, {}, [(1, 0, 3.0, 100.0)])

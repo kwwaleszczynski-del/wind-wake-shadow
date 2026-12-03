@@ -5,8 +5,8 @@ with windpowerlib; originally windenergie-im-binnenland.de). It is a sales curve
 
 Thrust: no Ct curve for the MM92 is public. Ct comes from PyWake's GenericWindTurbine (DTU) for the same rotor
 and rating: Ct = 0.8 in partial load, then the momentum-theory value that delivers rated power. The generic
-model's own power curve stays within 70 kW (3.5 % of rated) of the catalogue curve (see ``generic_power_kw``), so the thrust
-curve is consistent with the power curve used.
+model's own power curve stays within 70 kW (3.5 % of rated) of the catalogue curve (see
+``generic_power_kw``), so the thrust curve is consistent with the power curve used.
 
 Usage:
     wts, types = farm_turbines(hub_heights=[78.5, 78.5, 68.5])   # PyWake WindTurbines + type index per turbine

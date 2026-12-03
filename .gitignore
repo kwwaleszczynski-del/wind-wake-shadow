@@ -5,3 +5,4 @@ __pycache__/
 data/
 results/cache/
 run.log
+build/

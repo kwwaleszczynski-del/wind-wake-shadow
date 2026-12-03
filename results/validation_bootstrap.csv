@@ -1,0 +1,11 @@
+metric,p50,p05,p95,lowest_rmse_share
+measured_loss_pct,9.2348,9.0161,9.4598,
+jensen_loss_pct,11.4322,11.2394,11.6543,
+gaussian_loss_pct,9.6786,9.5135,9.8782,
+turbopark_loss_pct,12.1174,11.9024,12.3708,
+jensen_rmse,0.1176,0.1151,0.1201,0.0000
+gaussian_rmse,0.1069,0.1046,0.1095,1.0000
+turbopark_rmse,0.1331,0.1305,0.1354,0.0000
+jensen_minus_measured_loss_pp,2.1970,2.0972,2.3251,
+gaussian_minus_measured_loss_pp,0.4475,0.3425,0.5580,
+turbopark_minus_measured_loss_pp,2.8805,2.7847,3.0190,

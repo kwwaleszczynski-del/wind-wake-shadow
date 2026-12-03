@@ -65,7 +65,7 @@ def read_station(path: Path) -> pd.DataFrame:
 def possible_hours(lat: float, year: int = 2021) -> np.ndarray:
     """Astronomical daylight hours in each month of ``year``."""
     days = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
-    hours = daylight_hours(declination(days.dayofyear.to_numpy(), 12.0, len(days)), lat)
+    hours = daylight_hours(declination(days.day_of_year.to_numpy(), 12.0, len(days)), lat)
     return pd.Series(hours).groupby(days.month.to_numpy()).sum().to_numpy()
 
 

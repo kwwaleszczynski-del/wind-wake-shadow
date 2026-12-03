@@ -92,9 +92,11 @@ def rose_figure(sectors: dict, labels: dict) -> go.Figure:
                               name="energy share", showlegend=False,
                               hovertemplate="%{theta:.0f} deg: %{r:.1f} % of energy<extra></extra>"), 1, 1)
     for name, s in sectors.items():
-        fig.add_trace(go.Scatterpolar(theta=np.r_[theta, theta[:1]], r=np.r_[s["wake_loss_pct"], s["wake_loss_pct"].iloc[:1]],
+        loss = s["wake_loss_pct"].to_numpy()
+        fig.add_trace(go.Scatterpolar(theta=np.r_[theta, theta[:1]], r=np.r_[loss, loss[:1]],
                                       mode="lines", line={"color": MODEL_COLORS[name], "width": 2}, name=labels[name],
-                                      hovertemplate="%{theta:.0f} deg: %{r:.1f} % loss<extra>" + labels[name] + "</extra>"),
+                                      hovertemplate="%{theta:.0f} deg: %{r:.1f} % loss<extra>"
+                                      + labels[name] + "</extra>"),
                       1, 2)
     polar = {"angularaxis": {"rotation": 90, "direction": "clockwise", "gridcolor": LIGHT["grid"],
                              "linecolor": LIGHT["axis"]},
@@ -196,14 +198,15 @@ def shadow_figure(grid, worst: np.ndarray, expected: np.ndarray, farm, step: int
 
 def calendar_figure(cal: pd.DataFrame, farm, tz: str = "Europe/London") -> go.Figure:
     fig = go.Figure()
-    for k, (turbine, g) in enumerate(cal.groupby("turbine")):
+    for turbine, g in cal.groupby("turbine"):
         start, end = g["start"].dt.tz_convert(tz), g["end"].dt.tz_convert(tz)
         hours = lambda t: (t.dt.hour + t.dt.minute / 60 + t.dt.second / 3600).to_numpy()  # noqa: E731
         dates = pd.to_datetime(g["date"]).dt.strftime("%Y-%m-%d").to_numpy()
         x = np.column_stack([dates, dates, np.full(len(g), None)]).ravel()
         y = np.column_stack([hours(start), hours(end), np.full(len(g), np.nan)]).ravel()
-        fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line={"color": TURBINE_COLORS[k % 3], "width": 2},
-                                 name=farm.labels[turbine], hovertemplate="%{x}: %{y:.2f} h<extra>%{fullData.name}</extra>"))
+        fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line={"color": TURBINE_COLORS[turbine % len(TURBINE_COLORS)], "width": 2},
+                                 name=farm.labels[turbine],
+                                 hovertemplate="%{x}: %{y:.2f} h<extra>%{fullData.name}</extra>"))
     local = pd.concat([cal["start"], cal["end"]]).dt.tz_convert(tz)
     tod = local.dt.hour + local.dt.minute / 60
     fig.update_layout(**_base_layout(height=340, xaxis=_axis(tickformat="%b"),
@@ -317,7 +320,8 @@ def _div(fig: go.Figure, div_id: str) -> str:
 def build_page(ctx: dict) -> str:
     """Assemble the page from the pipeline results (see cli.cmd_run for the keys)."""
     t = ctx["tiles"]
-    tiles = "".join(f'<div class="tile"><div class="v">{html.escape(v)}</div><div class="l">{html.escape(lbl)}</div></div>'
+    tiles = "".join(f'<div class="tile"><div class="v">{html.escape(v)}</div>'
+                    f'<div class="l">{html.escape(lbl)}</div></div>'
                     for v, lbl in t)
     plotly_js = f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
     s = ctx["sections"]

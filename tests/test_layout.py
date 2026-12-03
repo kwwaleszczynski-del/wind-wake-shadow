@@ -1,8 +1,15 @@
 import numpy as np
 import pytest
 
-from wind_wake_shadow.layout import (EARTH_RADIUS_M, angle_diff, bearing_deg, circular_mean_deg,
-                                     disturbed_sector_deg, free_stream, to_local)
+from wind_wake_shadow.layout import (
+    EARTH_RADIUS_M,
+    angle_diff,
+    bearing_deg,
+    circular_mean_deg,
+    disturbed_sector_deg,
+    free_stream,
+    to_local,
+)
 
 
 def test_to_local_distances():

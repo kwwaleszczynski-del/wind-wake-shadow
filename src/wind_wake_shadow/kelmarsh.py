@@ -175,7 +175,7 @@ def download_file(session: requests.Session, info: dict, dest: Path) -> Path:
                 done += len(chunk)
     if done != info["size"] or (info["md5"] and h.hexdigest() != info["md5"]):
         tmp.unlink()
-        raise IOError(f"{dest.name}: size/checksum mismatch ({done} bytes, md5 {h.hexdigest()})")
+        raise OSError(f"{dest.name}: size/checksum mismatch ({done} bytes, md5 {h.hexdigest()})")
     tmp.replace(dest)
     return dest
 

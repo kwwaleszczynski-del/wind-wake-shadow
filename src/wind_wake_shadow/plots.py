@@ -23,7 +23,7 @@ from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColor
 
 SURFACE, INK, INK2, MUTED, GRID, AXIS = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
 MODEL_COLORS = {"jensen": "#2a78d6", "gaussian": "#eb6834", "turbopark": "#1baf7a"}
-TURBINE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
+TURBINE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]   # one per turbine, T1-T6
 SPEED_CMAP = LinearSegmentedColormap.from_list(
     "speed", ["#0d366b", "#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4", "#cde2fb", "#f4f8fd"])
 SPEED_RANGE = (0.4, 1.0)
@@ -199,11 +199,15 @@ def validation_panels(measured: pd.DataFrame, curves: dict, labels: dict, farm, 
 
 
 def pair_profiles(measured: pd.DataFrame, curves: dict, labels: dict, farm, cases, path: Path,
-                  sigma: float = 0.0, window: float = 40.0, min_n: int = 30):
+                  sigma: float = 0.0, window: float = 40.0, min_n: int = 30, ncols: int | None = None):
     """Zoom on single and multiple wakes: ``cases`` = [(downstream index, centre direction, title), ...]."""
-    fig, axes = plt.subplots(1, len(cases), figsize=(3.6 * len(cases), 3.6), sharey=True)
-    for ax, (down, centre, title) in zip(np.atleast_1d(axes), cases):
-        rel = lambda idx: (np.asarray(idx) - centre + 180) % 360 - 180  # noqa: E731
+    ncols = ncols or len(cases)
+    nrows = int(np.ceil(len(cases) / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(3.6 * ncols, 3.6 * nrows), sharey=True, squeeze=False)
+    for ax, (down, centre, title) in zip(axes.flat, cases):
+        def rel(idx, centre=centre):
+            return (np.asarray(idx) - centre + 180) % 360 - 180
+
         m = measured.loc[down]
         m = m[(np.abs(rel(m.index)) <= window) & (m["n"] >= min_n)]
         order = np.argsort(rel(m.index))
@@ -219,9 +223,13 @@ def pair_profiles(measured: pd.DataFrame, curves: dict, labels: dict, farm, case
         ax.set_xlabel("wind direction (deg)")
         ax.grid(True, axis="y")
         ax.set_ylim(0.15, 1.3)  # the SCADA points outside the wake reach above 1.2 (T6)
-    np.atleast_1d(axes)[0].set_ylabel("power / free-stream power")
-    handles, names = np.atleast_1d(axes)[0].get_legend_handles_labels()
-    fig.legend(handles, names, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.06))
+    for ax in axes.flat[len(cases):]:
+        ax.set_visible(False)
+    fig.subplots_adjust(hspace=0.45)          # room for the titles of the lower row
+    for ax in axes[:, 0]:
+        ax.set_ylabel("power / free-stream power")
+    handles, names = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, names, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0 + 0.06 / nrows))
     _save(fig, path)
 
 
@@ -267,11 +275,11 @@ def shadow_maps(grid, worst: np.ndarray, expected: np.ndarray, farm, path: Path)
 def shadow_calendar(cal: pd.DataFrame, point: tuple[float, float], farm, path: Path, tz: str = "Europe/London"):
     """Days and local times of worst-case flicker at one grid point, one colour per turbine."""
     fig, ax = plt.subplots(figsize=(9, 3.8))
-    for k, (turbine, g) in enumerate(cal.groupby("turbine")):
+    for turbine, g in cal.groupby("turbine"):
         start, end = g["start"].dt.tz_convert(tz), g["end"].dt.tz_convert(tz)
         hours = lambda t: t.dt.hour + t.dt.minute / 60 + t.dt.second / 3600  # noqa: E731
-        ax.vlines(pd.to_datetime(g["date"]), hours(start), hours(end), color=TURBINE_COLORS[k % 3], lw=1.6,
-                  label=farm.labels[turbine])
+        ax.vlines(pd.to_datetime(g["date"]), hours(start), hours(end),
+                  color=TURBINE_COLORS[turbine % len(TURBINE_COLORS)], lw=1.6, label=farm.labels[turbine])
     local = pd.concat([cal["start"], cal["end"]]).dt.tz_convert(tz)
     hours_all = local.dt.hour + local.dt.minute / 60
     ax.set_ylabel(f"local time ({tz})")

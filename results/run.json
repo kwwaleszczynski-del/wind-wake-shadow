@@ -46,19 +46,70 @@
       "gaussian": 0.1063,
       "turbopark": 0.1327
     },
-    "best_direction_shift_deg": 2
+    "best_direction_shift_deg": 2,
+    "bootstrap_replicates": 200,
+    "bootstrap_p05_p95": {
+      "measured_loss_pct": [
+        9.0161,
+        9.4598
+      ],
+      "jensen_loss_pct": [
+        11.2394,
+        11.6543
+      ],
+      "gaussian_loss_pct": [
+        9.5135,
+        9.8782
+      ],
+      "turbopark_loss_pct": [
+        11.9024,
+        12.3708
+      ],
+      "jensen_rmse": [
+        0.1151,
+        0.1201
+      ],
+      "gaussian_rmse": [
+        0.1046,
+        0.1095
+      ],
+      "turbopark_rmse": [
+        0.1305,
+        0.1354
+      ],
+      "jensen_minus_measured_loss_pp": [
+        2.0972,
+        2.3251
+      ],
+      "gaussian_minus_measured_loss_pp": [
+        0.3425,
+        0.558
+      ],
+      "turbopark_minus_measured_loss_pp": [
+        2.7847,
+        3.019
+      ]
+    },
+    "lowest_rmse_share": {
+      "jensen_rmse": 0.0,
+      "gaussian_rmse": 1.0,
+      "turbopark_rmse": 0.0
+    }
   },
   "shadow": {
+    "reach_m": 1498.721,
+    "blade_depth_m": 2.2,
     "worst_case_max_h": 1077.77,
     "worst_case_max_min_per_day": 388.6,
-    "expected_max_h": 239.001,
-    "area_worst_gt_30h_km2": 2.385,
-    "area_worst_gt_30min_day_km2": 2.641,
-    "area_expected_gt_8h_km2": 2.043,
-    "area_any_flicker_km2": 3.728,
-    "max_distance_worst_gt_30h_m": 857.101,
-    "max_distance_expected_gt_8h_m": 857.101,
-    "expected_to_worst_ratio": 0.199,
-    "calendar_point_hours": 68.07
+    "expected_max_h": 240.827,
+    "area_worst_gt_30h_km2": 2.859,
+    "area_worst_gt_30min_day_km2": 3.113,
+    "area_expected_gt_8h_km2": 2.374,
+    "area_any_flicker_km2": 7.285,
+    "max_distance_worst_gt_30h_m": 999.216,
+    "max_distance_worst_gt_30min_day_m": 1005.751,
+    "max_distance_expected_gt_8h_m": 994.066,
+    "expected_to_worst_ratio": 0.198,
+    "calendar_point_hours": 78.42
   }
 }
